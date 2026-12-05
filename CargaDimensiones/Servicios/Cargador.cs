@@ -122,6 +122,69 @@ public class Cargador
         return resultado;
     }
 
+    public Resultado CargarHechos()
+    {
+        var resultado = new Resultado { Nombre = "FactOpinion" };
+
+        try
+        {
+            using var origen = new SqlConnection(conexionOrigen);
+            using var destino = new SqlConnection(conexionDestino);
+            origen.Open();
+            destino.Open();
+
+            int totalOrigen;
+            using (var cmdTotal = new SqlCommand("SELECT COUNT(*) FROM Opinion", origen))
+            {
+                totalOrigen = Convert.ToInt32(cmdTotal.ExecuteScalar());
+            }
+
+            string consulta = "SELECT o.id_opinion, o.id_cliente, o.id_producto, o.id_fuente, o.calificacion, o.fecha " +
+                              "FROM Opinion o " +
+                              "WHERE NOT EXISTS (SELECT 1 FROM DataWarehouse.dbo.FactOpinion f WHERE f.IdOpinionOrigen = o.id_opinion)";
+            string[] parametros = { "@idOpinion", "@idCliente", "@idProducto", "@idFuente", "@calificacion", "@fecha" };
+
+            using var comando = new SqlCommand(consulta, origen);
+            using var lector = comando.ExecuteReader();
+
+            while (lector.Read())
+            {
+                resultado.Leidos++;
+                var valores = new object[parametros.Length];
+                lector.GetValues(valores);
+                try
+                {
+                    string accion = Ejecutar(destino, "sp_CargarFactOpinion", parametros, valores);
+                    if (accion == "INSERTADO")
+                    {
+                        resultado.Insertados++;
+                    }
+                    else if (accion.StartsWith("RECHAZADO"))
+                    {
+                        resultado.Rechazados++;
+                        resultado.Motivos.Add("Opinion " + valores[0] + ": " + accion);
+                    }
+                    else
+                    {
+                        resultado.Omitidos++;
+                    }
+                }
+                catch (SqlException ex)
+                {
+                    resultado.Errores.Add("Opinion " + valores[0] + ": " + ex.Message);
+                }
+            }
+
+            resultado.Omitidos += totalOrigen - resultado.Leidos;
+        }
+        catch (Exception ex)
+        {
+            resultado.Errores.Add("Error general: " + ex.Message);
+        }
+
+        return resultado;
+    }
+
     private Resultado CargarDesdeConsulta(string nombre, string consulta, string procedimiento, string[] parametros)
     {
         var resultado = new Resultado { Nombre = nombre };
